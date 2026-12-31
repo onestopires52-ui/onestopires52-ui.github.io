@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>YouTube Ao Vivo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f0f0f;color:#f1f1f1;font-family:system-ui,sans-serif}
+header{padding:16px;border-bottom:1px solid #272727}
+h1{margin:0 0 12px;font-size:1.3rem}
+h1 span{color:#ff3b3b}
+form{display:flex;flex-wrap:wrap;gap:8px}
+input,select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #333;background:#181818;color:inherit}
+input{flex:1;min-width:180px}
+button{background:#cc0000;border-color:#cc0000;cursor:pointer}
+main{padding:16px;max-width:1200px;margin:auto}
+#player{margin-bottom:16px}
+#player iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:12px}
+a{color:#6db3ff}
+#grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.card{padding:0;background:none;border:0;text-align:left}
+.card img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px}
+.card strong{display:block;margin:6px 0 2px}
+.card small{color:#aaa}
+#status{color:#aaa}
+#more{display:block;margin:20px auto}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>●</span> YouTube Ao Vivo</h1>
+  <form id="form">
+    <input id="q" type="search" placeholder="Pesquisar: futebol, notícias, música…" aria-label="Pesquisar">
+    <select id="cat" aria-label="Categoria">
+      <option value="">Todas as categorias</option>
+      <option value="25">Notícias</option>
+      <option value="17">Desporto</option>
+      <option value="10">Música</option>
+      <option value="20">Jogos</option>
+    </select>
+    <select id="region" aria-label="País">
+      <option value="">Todo o mundo</option>
+      <option value="PT">Portugal</option>
+      <option value="BR">Brasil</option>
+      <option value="ZA">África do Sul</option>
+      <option value="US">Estados Unidos</option>
+    </select>
+    <button>Procurar</button>
+  </form>
+</header>
+<main>
+  <div id="player" hidden></div>
+  <p id="status" role="status"></p>
+  <div id="grid"></div>
+  <button id="more" hidden>Carregar mais</button>
+</main>
+<script>
+// Atenção: quem abrir o site consegue ver esta chave. Restrinja-a no Google Cloud.
+const API_KEY = "AIzaSyCvYi7JVgTc1HahWRbTZdosz1NW_dgrMEU";
+const BASE = "https://www.googleapis.com/youtube/v3/";
+const $ = id => document.getElementById(id);
+const cache = new Map();
+let nextPage = "", query = {}, run = 0;
+
+async function api(path, params) {
+  const url = BASE + path + "?" + new URLSearchParams({ ...params, key: API_KEY });
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.time < 5 * 60 * 1000) return hit.data;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || "Erro " + res.status);
+  cache.set(url, { time: Date.now(), data });
+  return data;
+}
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function play(video) {
+  const frame = el("iframe");
+  frame.src = "https://www.youtube.com/embed/" + encodeURIComponent(video.id) + "?autoplay=1";
+  frame.title = video.snippet.title;
+  frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  const link = el("a", "Abrir no YouTube");
+  link.href = "https://www.youtube.com/watch?v=" + encodeURIComponent(video.id);
+  link.target = "_blank";
+  link.rel = "noopener";
+  $("player").replaceChildren(frame, link);
+  $("player").hidden = false;
+  $("player").scrollIntoView({ behavior: "smooth" });
+}
+
+function card(video) {
+  const button = el("button");
+  button.className = "card";
+  const img = el("img");
+  img.src = video.snippet.thumbnails.medium.url;
+  img.alt = "";
+  const viewers = video.liveStreamingDetails?.concurrentViewers;
+  const info = video.snippet.channelTitle +
+    (viewers ? " · " + Number(viewers).toLocaleString("pt") + " a assistir" : "");
+  button.append(img, el("strong", video.snippet.title), el("small", info));
+  button.onclick = () => play(video);
+  return button;
+}
+
+async function load(reset) {
+  const current = ++run;
+  if (reset) { nextPage = ""; $("grid").replaceChildren(); }
+  $("more").hidden = true;
+  $("status").textContent = "A carregar…";
+  try {
+    const params = { part: "id", type: "video", eventType: "live", videoEmbeddable: "true",
+                     maxResults: 24, order: "viewCount", ...query };
+    if (nextPage) params.pageToken = nextPage;
+    const search = await api("search", params);
+    const ids = search.items.map(i => i.id.videoId).join(",");
+    const videos = ids ? (await api("videos", { part: "snippet,liveStreamingDetails", id: ids })).items : [];
+    if (current !== run) return;
+    $("grid").append(...videos.map(card));
+    nextPage = search.nextPageToken || "";
+    $("more").hidden = !nextPage;
+    $("status").textContent = $("grid").children.length ? "" : "Nenhuma transmissão encontrada.";
+  } catch (error) {
+    if (current !== run) return;
+    $("status").textContent = "Não foi possível carregar: " + error.message;
+  }
+}
+
+$("form").onsubmit = event => {
+  event.preventDefault();
+  query = {};
+  if ($("q").value.trim()) query.q = $("q").value.trim();
+  if ($("cat").value) query.videoCategoryId = $("cat").value;
+  if ($("region").value) query.regionCode = $("region").value;
+  load(true);
+};
+$("more").onclick = () => load(false);
+load(true);
+</script>
+</body>
+</html>
